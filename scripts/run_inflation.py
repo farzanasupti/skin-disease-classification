@@ -23,6 +23,10 @@ two should agree.
 Hyperparameters are those of the main experiment (skinclf.train.Config).
 Monte Carlo dropout is skipped. Runs are seed-major, so a partial run still
 gives every scheme and model for the first seeds.
+
+--splits-dir trains on ready-made splits instead (e.g. make_leakage_splits.py):
+each --schemes name is then read from <splits-dir>/<scheme>_seed<k>.csv
+(columns file, part) and no split is computed.
 """
 
 from __future__ import annotations
@@ -79,7 +83,10 @@ def main() -> None:
     p.add_argument("--main-split", required=True, help="splits.csv of the main experiment")
     p.add_argument("--out-dir", default="outputs_inflation")
     p.add_argument("--models", nargs="+", default=["EfficientNetB0", "ResNet50", "CustomCNN"])
-    p.add_argument("--schemes", nargs="+", default=list(SCHEMES), choices=SCHEMES)
+    p.add_argument("--schemes", nargs="+", default=list(SCHEMES),
+                   help=f"{', '.join(SCHEMES)}; with --splits-dir, any split name")
+    p.add_argument("--splits-dir", default=None,
+                   help="read <scheme>_seed<k>.csv from here instead of computing splits")
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     p.add_argument("--img-size", type=int, default=Config.img_size)
     p.add_argument("--epochs-custom", type=int, default=Config.epochs_custom)
@@ -88,6 +95,8 @@ def main() -> None:
     p.add_argument("--mixed-precision", action="store_true")
     p.add_argument("--hours", type=float, default=None, help="stop starting new runs after this")
     args = p.parse_args()
+    if args.splits_dir is None and not set(args.schemes) <= set(SCHEMES):
+        p.error(f"--schemes must be among {SCHEMES} unless --splits-dir is given")
     cfg = Config(
         data_roots=tuple(args.data_roots), out_dir=args.out_dir, img_size=args.img_size,
         epochs_custom=args.epochs_custom, epochs_transfer=args.epochs_transfer,
@@ -113,7 +122,9 @@ def main() -> None:
     dev = np.nonzero(~unseen)[0]
 
     hash_csv = os.path.join(args.out_dir, "hash_groups.csv")
-    if os.path.exists(hash_csv):
+    if args.splits_dir is not None:
+        hash_groups = None
+    elif os.path.exists(hash_csv):
         hash_groups = pd.read_csv(hash_csv)["hash_group"].to_numpy()
     else:
         hash_groups, stats = build_groups(ds, cfg.hash_threshold, use_filenames=False)
@@ -127,12 +138,20 @@ def main() -> None:
     start = time.time()
     for seed in args.seeds:
         for scheme in args.schemes:
-            split_csv = os.path.join(args.out_dir, "splits", f"{scheme}_seed{seed}.csv")
-            os.makedirs(os.path.dirname(split_csv), exist_ok=True)
-            part = np.full(len(ds.files), "unseen", dtype=object)
-            part[dev] = internal_split(ds.labels[dev], scheme_groups[scheme][dev], 1000 * seed + 17)
-            if not os.path.exists(split_csv):
-                pd.DataFrame({"file": ds.files, "part": part}).to_csv(split_csv, index=False)
+            if args.splits_dir is not None:
+                sp = pd.read_csv(os.path.join(args.splits_dir, f"{scheme}_seed{seed}.csv"))
+                if list(sp["file"]) != list(ds.files):
+                    raise RuntimeError(f"split {scheme}_seed{seed} does not match the images on disk")
+                part = sp["part"].to_numpy(dtype=object)
+                if not (part[unseen] == "unseen").all():
+                    raise RuntimeError(f"split {scheme}_seed{seed} uses unseen test images")
+            else:
+                split_csv = os.path.join(args.out_dir, "splits", f"{scheme}_seed{seed}.csv")
+                os.makedirs(os.path.dirname(split_csv), exist_ok=True)
+                part = np.full(len(ds.files), "unseen", dtype=object)
+                part[dev] = internal_split(ds.labels[dev], scheme_groups[scheme][dev], 1000 * seed + 17)
+                if not os.path.exists(split_csv):
+                    pd.DataFrame({"file": ds.files, "part": part}).to_csv(split_csv, index=False)
             tr, va, te = (np.nonzero(part == k)[0] for k in ("train", "val", "test"))
             te_orig = te[ds.is_original[te]]
             leak = leakage(part, photo)
