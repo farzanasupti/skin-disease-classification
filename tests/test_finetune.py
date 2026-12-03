@@ -45,3 +45,32 @@ def test_finetune_updates_only_top_non_bn_layers(tmp_path):
                    for a, b in zip(l.get_weights(), r.get_weights()))
     rows = open(tmp_path / "h.csv").read().strip().splitlines()
     assert len(rows) == 1 + len(history.history["loss"])
+
+
+def test_vit_stage_freezing_and_augment_shapes():
+    torch = pytest.importorskip("torch")
+    import torch.nn as nn
+
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+    from finetune_vit import augment, set_stage
+
+    class Fake(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.backbone = nn.Module()
+            self.backbone.patch = nn.Linear(4, 4)
+            self.backbone.blocks = nn.ModuleList(nn.Linear(4, 4) for _ in range(12))
+            self.backbone.norm = nn.LayerNorm(4)
+            self.head = nn.Linear(4, 3)
+
+    m = Fake()
+    assert set_stage(m, 0) == 4 * 3 + 3
+    n = set_stage(m, 4)
+    assert n == 4 * 3 + 3 + 4 * 20 + 8
+    assert not m.backbone.patch.weight.requires_grad and not m.backbone.blocks[7].weight.requires_grad
+    assert m.backbone.blocks[8].weight.requires_grad and m.backbone.norm.weight.requires_grad
+
+    x = torch.rand(5, 3, 28, 28)
+    y = augment(x, torch.Generator().manual_seed(0))
+    assert y.shape == x.shape and torch.isfinite(y).all()
+    assert y.min() >= x.min() - 1e-5 and y.max() <= x.max() + 1e-5  # interpolation, edge padding
