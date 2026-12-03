@@ -50,3 +50,14 @@ def test_rejects_leaky_base():
     except ValueError:
         return
     raise AssertionError("expected ValueError")
+
+
+def test_nearest_matches_brute_force():
+    from nn_same_photo import nearest
+
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(50, 8)).astype(np.float32)
+    X /= np.linalg.norm(X, axis=1, keepdims=True)
+    q, ref = np.arange(0, 20), np.arange(20, 50)
+    expect = ref[np.argmax(X[q] @ X[ref].T, axis=1)]
+    assert np.array_equal(nearest(X, q, ref, chunk=7), expect)
