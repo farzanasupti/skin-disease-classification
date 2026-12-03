@@ -93,6 +93,11 @@ def main() -> None:
     p.add_argument("--epochs-transfer", type=int, default=Config.epochs_transfer)
     p.add_argument("--pretrained", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--mixed-precision", action="store_true")
+    p.add_argument("--finetune-fraction", type=float, default=0.0,
+                   help="unfreeze this top share of backbone layers after the frozen stage; "
+                        "runs are then named <model>-ft<pct>")
+    p.add_argument("--finetune-lr", type=float, default=Config.finetune_lr)
+    p.add_argument("--finetune-epochs", type=int, default=Config.finetune_epochs)
     p.add_argument("--hours", type=float, default=None, help="stop starting new runs after this")
     args = p.parse_args()
     if args.splits_dir is None and not set(args.schemes) <= set(SCHEMES):
@@ -101,7 +106,10 @@ def main() -> None:
         data_roots=tuple(args.data_roots), out_dir=args.out_dir, img_size=args.img_size,
         epochs_custom=args.epochs_custom, epochs_transfer=args.epochs_transfer,
         pretrained=args.pretrained, mixed_precision=args.mixed_precision,
+        finetune_fraction=args.finetune_fraction, finetune_lr=args.finetune_lr,
+        finetune_epochs=args.finetune_epochs,
     )
+    tag = f"-ft{int(round(100 * args.finetune_fraction))}" if args.finetune_fraction > 0 else ""
     os.makedirs(args.out_dir, exist_ok=True)
     with open(os.path.join(args.out_dir, "config.json"), "w") as f:
         json.dump({**json.loads(cfg.to_json()), **vars(args)}, f, indent=2)
@@ -156,7 +164,7 @@ def main() -> None:
             te_orig = te[ds.is_original[te]]
             leak = leakage(part, photo)
             for name in args.models:
-                out = os.path.join(args.out_dir, "runs", f"{scheme}_seed{seed}_{name}")
+                out = os.path.join(args.out_dir, "runs", f"{scheme}_seed{seed}_{name}{tag}")
                 if os.path.exists(os.path.join(out, "summary.json")):
                     continue
                 if args.hours is not None and (time.time() - start) / 3600 > args.hours:
@@ -174,7 +182,7 @@ def main() -> None:
                                     internal_probs=probs["internal"], unseen_idx=unseen_orig,
                                     unseen_probs=probs["unseen"])
                 summary = {
-                    "scheme": scheme, "seed": seed, "model": name,
+                    "scheme": scheme, "seed": seed, "model": name + tag,
                     "n_train": int(len(tr)), "n_val": int(len(va)), "n_internal_test": int(len(te)),
                     "n_internal_test_originals": int(len(te_orig)),
                     "n_unseen_photos": int(len(unseen_orig)),
@@ -184,6 +192,7 @@ def main() -> None:
                     "acc_unseen": acc(probs["unseen"], ds.labels[unseen_orig]),
                     "epochs_run": len(history.history["loss"]), "best_epoch": best.best_epoch + 1,
                     "train_minutes": minutes,
+                    "stage1_epochs": history.history.get("stage1_epochs", [None])[0],
                 }
                 with open(os.path.join(out, "summary.json"), "w") as f:
                     json.dump(summary, f, indent=2)
