@@ -61,3 +61,15 @@ def test_nearest_matches_brute_force():
     q, ref = np.arange(0, 20), np.arange(20, 50)
     expect = ref[np.argmax(X[q] @ X[ref].T, axis=1)]
     assert np.array_equal(nearest(X, q, ref, chunk=7), expect)
+
+
+def test_true_photos_merges_known_pairs():
+    import pandas as pd
+    from threshold_sensitivity import cross_share, true_photos
+
+    fam = ["a", "a", "b", "b", "c"]
+    files = ["x/a1.jpg", "x/a2.jpg", "x/b1.jpg", "x/b2.jpg", "x/c1.jpg"]
+    ph = true_photos(fam, files, pd.DataFrame({"file_a": ["a1.jpg"], "file_b": ["b1.jpg"]}))
+    assert ph[0] == ph[2] and ph[0] != ph[4]
+    fold = np.array([-1, -1, 0, 0, 1])
+    assert cross_share(fold, ph, fold == -1, lambda f, fi: f != -1) == 1.0
