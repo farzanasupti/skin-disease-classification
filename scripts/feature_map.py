@@ -14,7 +14,7 @@ similar original of another photograph of the same class. Writes
 feature_map.pdf/.png and feature_similarity.csv, the quantitative counterpart:
 mean cosine similarity within a photograph, between photographs of the same
 class and between classes, and the cosine silhouette score of the photograph
-and class labels (computed on a stratified sample of --n-silhouette images).
+and class labels (computed on a random sample of --n-silhouette images).
 Needs umap-learn.
 """
 
@@ -87,7 +87,7 @@ def main() -> None:
     label = ms["label"].map({c: k for k, c in enumerate(classes)}).to_numpy()
     photo = ms["group"].to_numpy()
     original = ms["original"].astype(bool).to_numpy()
-    pretty = {c: c.replace("_", " ") for c in classes}
+    pretty = {c: c.replace("_", " ")[:1].upper() + c.replace("_", " ")[1:] for c in classes}
 
     # Highlighted photographs: round-robin over classes, random within a class.
     rng = np.random.default_rng(args.seed)
@@ -114,7 +114,7 @@ def main() -> None:
             a.scatter(emb[m, 0], emb[m, 1], s=2, c=SLOTS[k], lw=0, alpha=0.6, rasterized=True)
         a.legend(handles=[Line2D([], [], ls="", marker="o", ms=6, mfc=SLOTS[k], mec="none", label=pretty[c])
                           for k, c in enumerate(classes)], fontsize=7, frameon=False, loc="best")
-        a.set_title(f"({'abcdefghi'[3 * r]}) {name}: coloured by class", fontsize=9, loc="left")
+        a.set_title(f"({'ABCDEFGHI'[3 * r]}) {name}: coloured by class", fontsize=9, loc="left")
 
         b.scatter(emb[:, 0], emb[:, 1], s=2, c=GREY, lw=0, rasterized=True)
         handles = []
@@ -127,7 +127,7 @@ def main() -> None:
                                   label=f"{pretty[classes[label[m][0]]]}, photo {i + 1} ({m.sum()} images)"))
         handles.append(Line2D([], [], ls="", marker="o", ms=7, mfc="none", mec="#222222", label="original image"))
         b.legend(handles=handles, fontsize=6.5, frameon=False, loc="best")
-        b.set_title(f"({'abcdefghi'[3 * r + 1]}) {name}: {len(chosen)} photographs and their copies", fontsize=9, loc="left")
+        b.set_title(f"({'ABCDEFGHI'[3 * r + 1]}) {name}: {len(chosen)} photographs and their copies", fontsize=9, loc="left")
         for ax in (a, b):
             ax.set_xticks([]), ax.set_yticks([])
             ax.spines[["top", "right"]].set_visible(False)
@@ -141,7 +141,7 @@ def main() -> None:
         c3.tick_params(labelsize=7)
         c3.spines[["top", "right"]].set_visible(False)
         c3.legend(fontsize=7, frameon=False, loc="upper left")
-        c3.set_title(f"({'abcdefghi'[3 * r + 2]}) {name}: closer to own original for "
+        c3.set_title(f"({'ABCDEFGHI'[3 * r + 2]}) {name}: closer to own original for "
                      f"{100 * (own > other).mean():.0f}%", fontsize=9, loc="left")
     fig.tight_layout()
     for ext in ("pdf", "png"):

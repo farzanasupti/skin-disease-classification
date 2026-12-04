@@ -10,7 +10,9 @@ whole, its leaked and clean photographs separately (all images and originals
 only), and the unseen photographs, using the run's predictions.npz and the
 split's `leaked` column. Writes leakage_runs.csv (one row per run),
 leakage_summary.csv (mean and SD over seeds per level and model) and
-leakage.pdf/.png (internal and unseen accuracy against the leaked share).
+leakage.pdf/.png: (A) the gap between internal-test and unseen accuracy on
+originals against the leaked share, each seed a dot; (B) accuracy on leaked vs.
+clean originals of the same internal test sets, pooled over the 25-75% levels.
 """
 
 from __future__ import annotations
@@ -82,24 +84,57 @@ def main() -> None:
     summary.to_csv(os.path.join(args.out_dir, "leakage_summary.csv"), index=False)
     print(summary[["model", "leak_pct", "n_seeds"] + [f"{k}_mean" for k in METRICS]].round(3).to_string(index=False))
 
+    plot(runs, summary, args.out_dir)
+
+
+# Categorical slots in fixed order (validated palette, see feature_map.py); markers double the encoding.
+SLOTS = ["#257de0", "#f47230", "#00b894", "#f2a600"]
+MARKERS = ["o", "s", "^", "D"]
+LABEL = {"DINOv2probe": "DINOv2 probe", "BiomedCLIPprobe": "BiomedCLIP probe"}
+
+
+def plot(runs: pd.DataFrame, summary: pd.DataFrame, out_dir: str) -> None:
+    """(A) originals gap against the leaked share, seeds as dots; (B) leaked vs clean originals in one test set."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(4.6, 3.2))
-    for model, s in summary.groupby("model"):
-        for metric, style, lab in (("acc_internal_originals", "-o", "internal test"),
-                                   ("acc_unseen", "--s", "unseen photographs")):
-            ax.errorbar(s.leak_pct, 100 * s[f"{metric}_mean"], yerr=100 * s[f"{metric}_sd"].fillna(0),
-                        fmt=style, capsize=2, ms=4, label=f"{model}, {lab}")
-    ax.set_xlabel("Internal-test photographs with copies in training (%)")
-    ax.set_ylabel("Accuracy on original images (%)")
-    ax.set_xticks(sorted(summary.leak_pct.unique()))
-    ax.legend(fontsize=7, frameon=False)
-    ax.spines[["top", "right"]].set_visible(False)
+
+    order = [m for m in ("DINOv2probe", "BiomedCLIPprobe", "EfficientNetB0", "ResNet50") if m in set(runs.model)]
+    order += sorted(set(runs.model) - set(order))
+    fig, (a, b) = plt.subplots(1, 2, figsize=(9.2, 3.4), gridspec_kw={"width_ratios": [1.35, 1]})
+    for i, model in enumerate(order):
+        c, mk = SLOTS[i % len(SLOTS)], MARKERS[i % len(MARKERS)]
+        r, s = runs[runs.model == model], summary[summary.model == model].sort_values("leak_pct")
+        jitter = (i - (len(order) - 1) / 2) * 1.2
+        a.scatter(r.leak_pct + jitter, 100 * r.gap_originals, s=12, color=c, marker=mk, alpha=0.35, lw=0)
+        a.plot(s.leak_pct + jitter, 100 * s.gap_originals_mean, color=c, marker=mk, ms=6, lw=2,
+               mec="white", mew=1, label=LABEL.get(model, model))
+        mid = r[(r.leak_pct > 0) & (r.leak_pct < 100)]
+        lk, cl = 100 * mid.acc_leaked_originals.mean(), 100 * mid.acc_clean_originals.mean()
+        b.plot([cl, lk], [i, i], color=c, lw=2, zorder=1)
+        b.scatter([cl], [i], s=46, facecolors="white", edgecolors=c, lw=2, marker=mk, zorder=2)
+        b.scatter([lk], [i], s=46, color=c, marker=mk, edgecolors="white", lw=1, zorder=3)
+    a.axhline(0, color="#999999", lw=0.8, zorder=0)
+    a.set_xticks(sorted(runs.leak_pct.unique()))
+    a.set_xlabel("Internal-test photographs with copies in training (%)", fontsize=8)
+    a.set_ylabel("Internal-test minus unseen accuracy,\noriginal images (points)", fontsize=8)
+    a.legend(fontsize=7, frameon=False, loc="upper left")
+    a.set_title("(A) Overstatement grows with leakage", fontsize=9, loc="left")
+    b.set_yticks(range(len(order)), [LABEL.get(m, m) for m in order], fontsize=8)
+    b.set_ylim(len(order) + 0.2, -0.6)  # an empty row at the bottom holds the legend
+    b.set_xlabel("Accuracy on internal-test originals (%)", fontsize=8)
+    b.set_title("(B) Same test set, 25-75% leaked", fontsize=9, loc="left")
+    b.scatter([], [], s=46, facecolors="white", edgecolors="#555555", lw=2, label="clean photographs")
+    b.scatter([], [], s=46, color="#555555", label="leaked photographs")
+    b.legend(fontsize=7, frameon=False, loc="lower left")
+    for ax in (a, b):
+        ax.tick_params(labelsize=7)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="x" if ax is b else "y", color="#eeeeee", lw=0.6)
+        ax.set_axisbelow(True)
     fig.tight_layout()
     for ext in ("pdf", "png"):
-        fig.savefig(os.path.join(args.out_dir, f"leakage.{ext}"), dpi=200)
-
+        fig.savefig(os.path.join(out_dir, f"leakage.{ext}"), dpi=220)
 
 if __name__ == "__main__":
     main()
