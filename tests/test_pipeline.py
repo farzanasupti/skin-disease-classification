@@ -257,3 +257,19 @@ def test_inflation_end_to_end(tmp_path):
                     "--out-dir", str(out), "--paper-dir", str(paper)], check=True)
     assert "res@infl-image@acc_internal" in (paper / "numbers_inflation.tex").read_text()
     assert (paper / "tables" / "inflation.tex").exists()
+
+    # Leakage dose-response: ready-made splits via --splits-dir, scored by analyze_leakage.py.
+    leak = tmp_path / "leak"
+    subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "make_leakage_splits.py"),
+                    "--main-split", str(main_split), "--photo-splits", str(out / "splits"),
+                    "--out-dir", str(leak / "splits"), "--fractions", "0", "1"], check=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "run_inflation.py"), "--data-roots", *roots,
+                    "--main-split", str(main_split), "--out-dir", str(leak), "--img-size", "32",
+                    "--epochs-custom", "1", "--no-pretrained", "--models", "CustomCNN", "--seeds", "0",
+                    "--splits-dir", str(leak / "splits"), "--schemes", "leak000", "leak100"], check=True)
+    assert not (leak / "hash_groups.csv").exists()
+    subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "analyze_leakage.py"),
+                    "--main-split", str(main_split), "--splits-dir", str(leak / "splits"),
+                    "--runs-dir", str(leak / "runs"), "--out-dir", str(leak / "results")], check=True)
+    res = pd.read_csv(leak / "results" / "leakage_runs.csv")
+    assert sorted(res.leak_pct) == [0, 100]

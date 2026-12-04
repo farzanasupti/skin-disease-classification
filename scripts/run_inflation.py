@@ -23,6 +23,10 @@ two should agree.
 Hyperparameters are those of the main experiment (skinclf.train.Config).
 Monte Carlo dropout is skipped. Runs are seed-major, so a partial run still
 gives every scheme and model for the first seeds.
+
+--splits-dir trains on ready-made splits instead (e.g. make_leakage_splits.py):
+each --schemes name is then read from <splits-dir>/<scheme>_seed<k>.csv
+(columns file, part) and no split is computed.
 """
 
 from __future__ import annotations
@@ -79,20 +83,33 @@ def main() -> None:
     p.add_argument("--main-split", required=True, help="splits.csv of the main experiment")
     p.add_argument("--out-dir", default="outputs_inflation")
     p.add_argument("--models", nargs="+", default=["EfficientNetB0", "ResNet50", "CustomCNN"])
-    p.add_argument("--schemes", nargs="+", default=list(SCHEMES), choices=SCHEMES)
+    p.add_argument("--schemes", nargs="+", default=list(SCHEMES),
+                   help=f"{', '.join(SCHEMES)}; with --splits-dir, any split name")
+    p.add_argument("--splits-dir", default=None,
+                   help="read <scheme>_seed<k>.csv from here instead of computing splits")
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     p.add_argument("--img-size", type=int, default=Config.img_size)
     p.add_argument("--epochs-custom", type=int, default=Config.epochs_custom)
     p.add_argument("--epochs-transfer", type=int, default=Config.epochs_transfer)
     p.add_argument("--pretrained", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--mixed-precision", action="store_true")
+    p.add_argument("--finetune-fraction", type=float, default=0.0,
+                   help="unfreeze this top share of backbone layers after the frozen stage; "
+                        "runs are then named <model>-ft<pct>")
+    p.add_argument("--finetune-lr", type=float, default=Config.finetune_lr)
+    p.add_argument("--finetune-epochs", type=int, default=Config.finetune_epochs)
     p.add_argument("--hours", type=float, default=None, help="stop starting new runs after this")
     args = p.parse_args()
+    if args.splits_dir is None and not set(args.schemes) <= set(SCHEMES):
+        p.error(f"--schemes must be among {SCHEMES} unless --splits-dir is given")
     cfg = Config(
         data_roots=tuple(args.data_roots), out_dir=args.out_dir, img_size=args.img_size,
         epochs_custom=args.epochs_custom, epochs_transfer=args.epochs_transfer,
         pretrained=args.pretrained, mixed_precision=args.mixed_precision,
+        finetune_fraction=args.finetune_fraction, finetune_lr=args.finetune_lr,
+        finetune_epochs=args.finetune_epochs,
     )
+    tag = f"-ft{int(round(100 * args.finetune_fraction))}" if args.finetune_fraction > 0 else ""
     os.makedirs(args.out_dir, exist_ok=True)
     with open(os.path.join(args.out_dir, "config.json"), "w") as f:
         json.dump({**json.loads(cfg.to_json()), **vars(args)}, f, indent=2)
@@ -113,7 +130,9 @@ def main() -> None:
     dev = np.nonzero(~unseen)[0]
 
     hash_csv = os.path.join(args.out_dir, "hash_groups.csv")
-    if os.path.exists(hash_csv):
+    if args.splits_dir is not None:
+        hash_groups = None
+    elif os.path.exists(hash_csv):
         hash_groups = pd.read_csv(hash_csv)["hash_group"].to_numpy()
     else:
         hash_groups, stats = build_groups(ds, cfg.hash_threshold, use_filenames=False)
@@ -127,17 +146,25 @@ def main() -> None:
     start = time.time()
     for seed in args.seeds:
         for scheme in args.schemes:
-            split_csv = os.path.join(args.out_dir, "splits", f"{scheme}_seed{seed}.csv")
-            os.makedirs(os.path.dirname(split_csv), exist_ok=True)
-            part = np.full(len(ds.files), "unseen", dtype=object)
-            part[dev] = internal_split(ds.labels[dev], scheme_groups[scheme][dev], 1000 * seed + 17)
-            if not os.path.exists(split_csv):
-                pd.DataFrame({"file": ds.files, "part": part}).to_csv(split_csv, index=False)
+            if args.splits_dir is not None:
+                sp = pd.read_csv(os.path.join(args.splits_dir, f"{scheme}_seed{seed}.csv"))
+                if list(sp["file"]) != list(ds.files):
+                    raise RuntimeError(f"split {scheme}_seed{seed} does not match the images on disk")
+                part = sp["part"].to_numpy(dtype=object)
+                if not (part[unseen] == "unseen").all():
+                    raise RuntimeError(f"split {scheme}_seed{seed} uses unseen test images")
+            else:
+                split_csv = os.path.join(args.out_dir, "splits", f"{scheme}_seed{seed}.csv")
+                os.makedirs(os.path.dirname(split_csv), exist_ok=True)
+                part = np.full(len(ds.files), "unseen", dtype=object)
+                part[dev] = internal_split(ds.labels[dev], scheme_groups[scheme][dev], 1000 * seed + 17)
+                if not os.path.exists(split_csv):
+                    pd.DataFrame({"file": ds.files, "part": part}).to_csv(split_csv, index=False)
             tr, va, te = (np.nonzero(part == k)[0] for k in ("train", "val", "test"))
             te_orig = te[ds.is_original[te]]
             leak = leakage(part, photo)
             for name in args.models:
-                out = os.path.join(args.out_dir, "runs", f"{scheme}_seed{seed}_{name}")
+                out = os.path.join(args.out_dir, "runs", f"{scheme}_seed{seed}_{name}{tag}")
                 if os.path.exists(os.path.join(out, "summary.json")):
                     continue
                 if args.hours is not None and (time.time() - start) / 3600 > args.hours:
@@ -155,7 +182,7 @@ def main() -> None:
                                     internal_probs=probs["internal"], unseen_idx=unseen_orig,
                                     unseen_probs=probs["unseen"])
                 summary = {
-                    "scheme": scheme, "seed": seed, "model": name,
+                    "scheme": scheme, "seed": seed, "model": name + tag,
                     "n_train": int(len(tr)), "n_val": int(len(va)), "n_internal_test": int(len(te)),
                     "n_internal_test_originals": int(len(te_orig)),
                     "n_unseen_photos": int(len(unseen_orig)),
@@ -165,6 +192,7 @@ def main() -> None:
                     "acc_unseen": acc(probs["unseen"], ds.labels[unseen_orig]),
                     "epochs_run": len(history.history["loss"]), "best_epoch": best.best_epoch + 1,
                     "train_minutes": minutes,
+                    "stage1_epochs": history.history.get("stage1_epochs", [None])[0],
                 }
                 with open(os.path.join(out, "summary.json"), "w") as f:
                     json.dump(summary, f, indent=2)

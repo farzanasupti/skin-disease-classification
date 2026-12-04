@@ -37,6 +37,13 @@ class Config:
     pretrained: bool = True
     save_models: bool = False
     mixed_precision: bool = False
+    # Partial fine-tuning (off at 0): after the frozen-backbone stage, unfreeze the top
+    # finetune_fraction of the backbone's layers (batch normalisation stays frozen) and
+    # train on at finetune_lr. The best validation loss over both stages is kept.
+    finetune_fraction: float = 0.0
+    finetune_lr: float = 1e-5
+    finetune_epochs: int = 30
+    finetune_patience: int = 10
 
     def epochs(self, model_name: str) -> int:
         return self.epochs_custom if model_name == "CustomCNN" else self.epochs_transfer
@@ -57,11 +64,12 @@ class RestoreBestWeights(keras.callbacks.Callback):
         self.best = np.inf
         self.best_epoch = -1
         self.best_weights = None
+        self.epoch_offset = 0  # epochs of earlier fit() calls, when reused across stages
 
     def on_epoch_end(self, epoch, logs=None):
         loss = (logs or {}).get("val_loss", np.inf)
         if loss < self.best:
-            self.best, self.best_epoch = loss, epoch
+            self.best, self.best_epoch = loss, epoch + self.epoch_offset
             self.best_weights = self.model.get_weights()
 
     def on_train_end(self, logs=None):
@@ -190,7 +198,60 @@ def fit(
         shuffle=True,
         verbose=2,
     )
+    if cfg.finetune_fraction > 0 and model_name != "CustomCNN":
+        n_unfrozen = unfreeze_top(model, cfg.finetune_fraction)
+        print(f"Fine-tuning: {n_unfrozen} backbone layers unfrozen, lr {cfg.finetune_lr}", flush=True)
+        model.compile(
+            optimizer=keras.optimizers.Adam(cfg.finetune_lr),
+            loss="categorical_crossentropy",
+            metrics=["accuracy"],
+        )
+        best.epoch_offset = len(history.history["loss"])
+        h2 = model.fit(
+            x_tr,
+            y_tr,
+            validation_data=(x_va, y_va),
+            epochs=cfg.finetune_epochs,
+            batch_size=cfg.batch_size,
+            class_weight={i: float(w) for i, w in enumerate(weights)},
+            callbacks=[
+                FreeMemory(),
+                best,
+                keras.callbacks.EarlyStopping(
+                    monitor="val_loss", patience=cfg.finetune_patience, restore_best_weights=False
+                ),
+                keras.callbacks.ReduceLROnPlateau(
+                    monitor="val_loss", factor=cfg.lr_factor, patience=cfg.lr_patience, min_lr=cfg.min_lr
+                ),
+                keras.callbacks.CSVLogger(history_csv, append=True),
+            ],
+            shuffle=True,
+            verbose=2,
+        )
+        history.history["stage1_epochs"] = [best.epoch_offset]
+        for k, v in h2.history.items():
+            history.history[k] = list(history.history.get(k, [])) + list(v)
     return model, history, best, (time.perf_counter() - t0) / 60
+
+
+def unfreeze_top(model: keras.Model, fraction: float) -> int:
+    """Make the top ``fraction`` of the backbone's layers trainable, except batch normalisation.
+
+    The backbone is the model's one functional sub-model (the augmentation block is a
+    Sequential). It is called with training=False, so batch-norm statistics stay frozen
+    either way; their scale and offset stay frozen too, as is usual for small data.
+    """
+    subs = [l for l in model.layers if isinstance(l, keras.Model) and not isinstance(l, keras.Sequential)]
+    if len(subs) != 1:
+        raise ValueError(f"expected one backbone sub-model, found {[l.name for l in subs]}")
+    base = subs[0]
+    base.trainable = True
+    cut = int(round(len(base.layers) * (1 - fraction)))
+    n = 0
+    for i, layer in enumerate(base.layers):
+        layer.trainable = i >= cut and not isinstance(layer, keras.layers.BatchNormalization)
+        n += layer.trainable and bool(layer.weights)
+    return n
 
 
 def train_one(

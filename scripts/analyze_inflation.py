@@ -28,9 +28,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from skinclf.data import augmentation_families, source_stem  # noqa: E402
 
 SCHEME_LABEL = {"image": "By image", "hash": "Perceptual-hash groups", "photo": "Source-photograph groups"}
-MODEL_LABEL = {"DINOv2probe": "DINOv2 probe$^a$"}
-PROBE_NOTE = ("\\begin{flushleft}\n$^a$ Logistic regression on frozen DINOv2 ViT-S/14 features "
-              "(images resized to a short side of 224 pixels), not a trained network; see Methods.\n"
+MODEL_LABEL = {"DINOv2probe": "DINOv2 probe$^a$", "BiomedCLIPprobe": "BiomedCLIP probe$^a$"}
+PROBE_NOTE = ("\\begin{flushleft}\n$^a$ Logistic regression on frozen DINOv2 ViT-S/14 or BiomedCLIP ViT-B/16 "
+              "features (images at 224 pixels), not a trained network; see Methods.\n"
               "\\end{flushleft}\n")
 METRICS = ("acc_internal", "acc_internal_originals", "acc_unseen", "gap", "gap_originals",
            "internal_test_images_with_photo_in_train")
@@ -153,7 +153,7 @@ def write_paper(df, pooled, paper_dir, extra):
            "& & \\textbf{Test images} & \\multicolumn{2}{c}{\\textbf{Internal test}} & & \\\\\n"
            "\\textbf{Split} & \\textbf{Model} & \\textbf{with photo in train} & "
            "\\textbf{All images} & \\textbf{Originals} & \\textbf{Unseen} & \\textbf{Gap} \\\\\n\\hline\n"
-           + "".join(rows) + "\\end{tabular}\n" + (PROBE_NOTE if "DINOv2probe" in set(extra.get("model", [])) else "")
+           + "".join(rows) + "\\end{tabular}\n" + (PROBE_NOTE if set(MODEL_LABEL) & set(extra.get("model", [])) else "")
            + "\\end{table}\n")
     with open(os.path.join(paper_dir, "tables", "inflation.tex"), "w") as f:
         f.write(tex)
