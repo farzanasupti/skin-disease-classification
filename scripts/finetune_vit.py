@@ -16,8 +16,10 @@ has no ViT, so this is plain PyTorch, kept as close to the Keras recipe as possi
   * stage 1: frozen backbone, linear head on the CLS token (+ mean patch token),
     lr 1e-3, up to --epochs-head epochs; stage 2: the last round(fraction * 12)
     transformer blocks and the final norm unfrozen, lr --finetune-lr, up to
-    --finetune-epochs epochs. The weights with the lowest validation loss over
-    both stages are kept.
+    --finetune-epochs epochs. Stage 2 starts from the stage-1 weights with the
+    lowest validation loss, and the stage-2 weights with the lowest validation
+    loss are kept, so the evaluated model is always a fine-tuned one (selecting
+    over both stages could fall back to a head-only stage-1 checkpoint).
 
 Reads <splits-dir>/<scheme>_seed<k>.csv (columns file, part) and writes
 <out-dir>/runs/<scheme>_seed<k>_<name>/{history.csv, predictions.npz, summary.json}
@@ -241,6 +243,7 @@ def main() -> None:
             stage1 = len(log)
             n_blocks = int(round(args.finetune_fraction * len(model.backbone.blocks)))
             model.load_state_dict(best["state"])
+            best = {"loss": math.inf, "epoch": 0, "state": None}  # select within stage 2 only
             n_train_params = set_stage(model, n_blocks)
             print(f"Fine-tuning the last {n_blocks} blocks ({n_train_params} parameters)", flush=True)
             run_epochs(model, 2, x_tr, y_tr, x_va, y_va, w, args.finetune_lr, args.finetune_epochs,
