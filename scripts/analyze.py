@@ -575,7 +575,8 @@ def make_figures(fig_dir, y, det, mc, best, classes, cv, order):
     short = [_label(c) for c in classes]
     plt.rcParams.update({"font.size": 9, "savefig.dpi": 300, "savefig.bbox": "tight"})
 
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4.6), layout="constrained")
+    # 7.4 in wide: PLOS allows at most 7.5 in.
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.8), layout="constrained")
     for ax, m in zip(axes, (best, ENSEMBLE)):
         cm = confusion_matrix(y, det[m].argmax(1), labels=range(len(classes)))
         cmn = cm / cm.sum(1, keepdims=True)
