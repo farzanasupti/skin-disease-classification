@@ -101,7 +101,8 @@ def plot(runs: pd.DataFrame, summary: pd.DataFrame, out_dir: str) -> None:
 
     order = [m for m in ("DINOv2probe", "BiomedCLIPprobe", "EfficientNetB0", "ResNet50") if m in set(runs.model)]
     order += sorted(set(runs.model) - set(order))
-    fig, (a, b) = plt.subplots(1, 2, figsize=(9.2, 3.4), gridspec_kw={"width_ratios": [1.35, 1]})
+    # 7.4 in wide with text of 8 pt or more: PLOS allows at most 7.5 in.
+    fig, (a, b) = plt.subplots(1, 2, figsize=(7.4, 3.6), gridspec_kw={"width_ratios": [1.25, 1]})
     for i, model in enumerate(order):
         c, mk = SLOTS[i % len(SLOTS)], MARKERS[i % len(MARKERS)]
         r, s = runs[runs.model == model], summary[summary.model == model].sort_values("leak_pct")
@@ -118,7 +119,7 @@ def plot(runs: pd.DataFrame, summary: pd.DataFrame, out_dir: str) -> None:
     a.set_xticks(sorted(runs.leak_pct.unique()))
     a.set_xlabel("Internal-test photographs with copies in training (%)", fontsize=8)
     a.set_ylabel("Internal-test minus unseen accuracy,\noriginal images (points)", fontsize=8)
-    a.legend(fontsize=7, frameon=False, loc="upper left")
+    a.legend(fontsize=8, frameon=False, loc="upper left")
     a.set_title("(A) Overstatement grows with leakage", fontsize=9, loc="left")
     b.set_yticks(range(len(order)), [LABEL.get(m, m) for m in order], fontsize=8)
     b.set_ylim(len(order) + 0.2, -0.6)  # an empty row at the bottom holds the legend
@@ -126,9 +127,9 @@ def plot(runs: pd.DataFrame, summary: pd.DataFrame, out_dir: str) -> None:
     b.set_title("(B) Same test set, 25-75% leaked", fontsize=9, loc="left")
     b.scatter([], [], s=46, facecolors="white", edgecolors="#555555", lw=2, label="clean photographs")
     b.scatter([], [], s=46, color="#555555", label="leaked photographs")
-    b.legend(fontsize=7, frameon=False, loc="lower left")
+    b.legend(fontsize=8, frameon=False, loc="lower left")
     for ax in (a, b):
-        ax.tick_params(labelsize=7)
+        ax.tick_params(labelsize=8)
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="x" if ax is b else "y", color="#eeeeee", lw=0.6)
         ax.set_axisbelow(True)

@@ -96,8 +96,11 @@ def main() -> None:
 
     os.makedirs(args.out_dir, exist_ok=True)
     rows, stats = len(args.features), []
-    fig, axes = plt.subplots(rows, 3, figsize=(13.2, 4.3 * rows), squeeze=False,
-                             gridspec_kw={"width_ratios": [1, 1, 0.8]})
+    # 7.4 in wide with text of 8 pt or more (PLOS allows at most 7.5 in); the legends,
+    # shared by all rows, sit in a strip below the panels.
+    fig = plt.figure(figsize=(7.4, 2.45 * rows + 1.2))
+    gs = fig.add_gridspec(rows + 1, 3, height_ratios=[2.45] * rows + [1.2], width_ratios=[1, 1, 0.9])
+    axes = [[fig.add_subplot(gs[r, c]) for c in range(3)] for r in range(rows)]
     for r, spec in enumerate(args.features):
         name, path = spec.split("=", 1)
         X = align(path, args.images, ms["file"]).astype(np.float32)
@@ -111,38 +114,44 @@ def main() -> None:
         a, b, c3 = axes[r]
         for k, c in enumerate(classes):
             m = label == k
-            a.scatter(emb[m, 0], emb[m, 1], s=2, c=SLOTS[k], lw=0, alpha=0.6, rasterized=True)
-        a.legend(handles=[Line2D([], [], ls="", marker="o", ms=6, mfc=SLOTS[k], mec="none", label=pretty[c])
-                          for k, c in enumerate(classes)], fontsize=7, frameon=False, loc="best")
-        a.set_title(f"({'ABCDEFGHI'[3 * r]}) {name}: coloured by class", fontsize=9, loc="left")
+            a.scatter(emb[m, 0], emb[m, 1], s=1.5, c=SLOTS[k], lw=0, alpha=0.6, rasterized=True)
+        a.set_title(f"({'ABCDEFGHI'[3 * r]}) {name}: by class", fontsize=8.5, loc="left")
 
-        b.scatter(emb[:, 0], emb[:, 1], s=2, c=GREY, lw=0, rasterized=True)
-        handles = []
+        b.scatter(emb[:, 0], emb[:, 1], s=1.5, c=GREY, lw=0, rasterized=True)
         for i, g in enumerate(chosen):
             m = photo == g
-            b.scatter(emb[m, 0], emb[m, 1], s=9, c=SLOTS[i], lw=0.4, edgecolors="white", zorder=3)
+            b.scatter(emb[m, 0], emb[m, 1], s=7, c=SLOTS[i], lw=0.3, edgecolors="white", zorder=3)
             o = m & original
-            b.scatter(emb[o, 0], emb[o, 1], s=46, facecolors="none", edgecolors="#222222", lw=1.1, zorder=4)
-            handles.append(Line2D([], [], ls="", marker="o", ms=6, mfc=SLOTS[i], mec="none",
-                                  label=f"{pretty[classes[label[m][0]]]}, photo {i + 1} ({m.sum()} images)"))
-        handles.append(Line2D([], [], ls="", marker="o", ms=7, mfc="none", mec="#222222", label="original image"))
-        b.legend(handles=handles, fontsize=6.5, frameon=False, loc="best")
-        b.set_title(f"({'ABCDEFGHI'[3 * r + 1]}) {name}: {len(chosen)} photographs and their copies", fontsize=9, loc="left")
+            b.scatter(emb[o, 0], emb[o, 1], s=34, facecolors="none", edgecolors="#222222", lw=1.0, zorder=4)
+        b.set_title(f"({'ABCDEFGHI'[3 * r + 1]}) {name}: {len(chosen)} photographs", fontsize=8.5, loc="left")
         for ax in (a, b):
             ax.set_xticks([]), ax.set_yticks([])
             ax.spines[["top", "right"]].set_visible(False)
             ax.set_xlabel("UMAP 1", fontsize=8), ax.set_ylabel("UMAP 2", fontsize=8)
-        bins = np.linspace(min(own.min(), other.min()), 1, 60)
-        c3.hist(own, bins=bins, histtype="step", lw=2, color=SLOTS[0], label="its own original")
-        c3.hist(other, bins=bins, histtype="step", lw=2, color=SLOTS[1],
-                label="closest original of another\nphotograph, same class")
-        c3.set_xlabel("Cosine similarity of an augmented copy to ...", fontsize=8)
+        bins = np.linspace(min(own.min(), other.min()), 1, 50)
+        c3.hist(own, bins=bins, histtype="step", lw=1.6, color=SLOTS[0], label="own original")
+        c3.hist(other, bins=bins, histtype="step", lw=1.6, color=SLOTS[1], label="other original,\nsame class")
+        c3.set_xlabel("Cosine similarity of a copy to", fontsize=8)
         c3.set_ylabel("Augmented copies", fontsize=8)
-        c3.tick_params(labelsize=7)
+        c3.tick_params(labelsize=8)
         c3.spines[["top", "right"]].set_visible(False)
-        c3.legend(fontsize=7, frameon=False, loc="upper left")
-        c3.set_title(f"({'ABCDEFGHI'[3 * r + 2]}) {name}: closer to own original for "
-                     f"{100 * (own > other).mean():.0f}%", fontsize=9, loc="left")
+        if r == 0:
+            c3.legend(fontsize=8, frameon=False, loc="upper left")
+        c3.set_title(f"({'ABCDEFGHI'[3 * r + 2]}) Own original closer: {100 * (own > other).mean():.0f}%",
+                     fontsize=8.5, loc="left")
+
+    # Legend strip: highlighted photographs (columns A-B) and classes (column C).
+    lp, lc = fig.add_subplot(gs[rows, :2]), fig.add_subplot(gs[rows, 2])
+    for ax in (lp, lc):
+        ax.axis("off")
+    handles = [Line2D([], [], ls="", marker="o", ms=5, mfc=SLOTS[i], mec="none",
+                      label=f"{i + 1}: {pretty[classes[label[photo == g][0]]]}") for i, g in enumerate(chosen)]
+    handles.append(Line2D([], [], ls="", marker="o", ms=6, mfc="none", mec="#222222", label="original image"))
+    lp.legend(handles=handles, ncol=3, fontsize=8, frameon=False, loc="center left",
+              title=f"Highlighted photographs (B, E) with their copies", title_fontsize=8, alignment="left")
+    lc.legend(handles=[Line2D([], [], ls="", marker="o", ms=5, mfc=SLOTS[k], mec="none", label=pretty[c])
+                       for k, c in enumerate(classes)], ncol=1, fontsize=8, frameon=False, loc="center left",
+              title="Class (A, D)", title_fontsize=8, alignment="left")
     fig.tight_layout()
     for ext in ("pdf", "png"):
         fig.savefig(os.path.join(args.out_dir, f"feature_map.{ext}"), dpi=220)
