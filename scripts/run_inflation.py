@@ -99,6 +99,8 @@ def main() -> None:
     p.add_argument("--finetune-lr", type=float, default=Config.finetune_lr)
     p.add_argument("--finetune-epochs", type=int, default=Config.finetune_epochs)
     p.add_argument("--hours", type=float, default=None, help="stop starting new runs after this")
+    p.add_argument("--save-weights", action="store_true",
+                   help="also write model.weights.h5 (for scripts/gradcam_features.py)")
     args = p.parse_args()
     if args.splits_dir is None and not set(args.schemes) <= set(SCHEMES):
         p.error(f"--schemes must be among {SCHEMES} unless --splits-dir is given")
@@ -178,6 +180,8 @@ def main() -> None:
                 )
                 probs = {k: predict(model, ds.images[idx].astype("float32"), cfg.batch_size)
                          for k, idx in (("internal", te), ("unseen", unseen_orig))}
+                if args.save_weights:
+                    model.save_weights(os.path.join(out, "model.weights.h5"))
                 np.savez_compressed(os.path.join(out, "predictions.npz"), internal_idx=te,
                                     internal_probs=probs["internal"], unseen_idx=unseen_orig,
                                     unseen_probs=probs["unseen"])
