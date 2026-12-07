@@ -39,8 +39,8 @@ def test_finetune_updates_only_top_non_bn_layers(tmp_path):
     lower_same = all(np.array_equal(a, b) for l, r in zip(base.layers[:cut], ref_base.layers[:cut])
                      for a, b in zip(l.get_weights(), r.get_weights()))
     assert lower_same
-    if best.best_epoch >= 1:  # a fine-tuning epoch was kept: top weights moved
-        assert any(not np.array_equal(a, b) for l, r in zip(base.layers[cut:], ref_base.layers[cut:])
+    assert best.best_epoch >= 1  # the kept weights always come from stage 2
+    assert any(not np.array_equal(a, b) for l, r in zip(base.layers[cut:], ref_base.layers[cut:])
                    if not isinstance(l, keras.layers.BatchNormalization)
                    for a, b in zip(l.get_weights(), r.get_weights()))
     rows = open(tmp_path / "h.csv").read().strip().splitlines()

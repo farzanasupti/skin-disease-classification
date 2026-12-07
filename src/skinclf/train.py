@@ -39,7 +39,8 @@ class Config:
     mixed_precision: bool = False
     # Partial fine-tuning (off at 0): after the frozen-backbone stage, unfreeze the top
     # finetune_fraction of the backbone's layers (batch normalisation stays frozen) and
-    # train on at finetune_lr. The best validation loss over both stages is kept.
+    # train on at finetune_lr. Stage 2 starts from the best stage-1 weights and keeps its own
+    # best-validation-loss epoch, so a fine-tuned model is always returned.
     finetune_fraction: float = 0.0
     finetune_lr: float = 1e-5
     finetune_epochs: int = 30
@@ -207,6 +208,7 @@ def fit(
             metrics=["accuracy"],
         )
         best.epoch_offset = len(history.history["loss"])
+        best.best, best.best_weights = np.inf, None  # select within stage 2 only
         h2 = model.fit(
             x_tr,
             y_tr,
